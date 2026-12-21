@@ -1,0 +1,23 @@
+# 每日监控频道列表（复制为 channels.txt 后按需增删）
+# 每行填写一个频道主页链接，支持：
+#   - 小宇宙频道：https://www.xiaoyuzhoufm.com/podcast/xxxx（或 24 位频道 ID）
+#   - YouTube 频道：https://www.youtube.com/@handle 或 https://www.youtube.com/channel/UCxxxx
+# 以 # 开头的行为注释，链接后面也可以用 # 加备注名
+
+# ── 中文科技 / AI 播客（小宇宙） ──
+https://www.xiaoyuzhoufm.com/podcast/5e5c52c9418a84a04625e6cc  # 硅谷101
+https://www.xiaoyuzhoufm.com/podcast/648b0b641c48983391a63f98  # 42章经
+https://www.xiaoyuzhoufm.com/podcast/626b46ea9cbbf0451cf5a962  # 张小珺Jùn｜商业访谈录
+https://www.xiaoyuzhoufm.com/podcast/5e74b52c418a84a046ecaceb  # What's Next｜科技早知道
+
+# ── 英文科技 / AI 访谈（YouTube） ──
+https://www.youtube.com/@DwarkeshPatel     # Dwarkesh Podcast
+https://www.youtube.com/@lexfridman        # Lex Fridman
+https://www.youtube.com/@NoPriorsPodcast   # No Priors
+https://www.youtube.com/@LatentSpaceTV     # Latent Space
+https://www.youtube.com/@sequoiacapital    # Sequoia Capital
+https://www.youtube.com/@a16z              # a16z
+https://www.youtube.com/@ycombinator       # Y Combinator
+https://www.youtube.com/@Bg2Pod            # Bg2 Pod
+https://www.youtube.com/@allin             # All-In Podcast
+https://www.youtube.com/@hardfork          # Hard Fork

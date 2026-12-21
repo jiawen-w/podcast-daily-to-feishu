@@ -1,0 +1,13 @@
+.env
+channels.txt
+.venv/
+venv/
+output/
+__pycache__/
+*.py[cod]
+*.mp3
+*.m4a
+*.wav
+*.srt
+*.log
+.DS_Store

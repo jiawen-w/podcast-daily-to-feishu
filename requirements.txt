@@ -1,0 +1,5 @@
+requests>=2.31.0
+mlx-whisper>=0.4.0
+opencc-python-reimplemented>=0.1.7
+yt-dlp>=2024.12.0
+anthropic>=0.40.0
