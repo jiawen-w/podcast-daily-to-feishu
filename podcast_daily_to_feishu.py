@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-小宇宙 + YouTube 指定频道每日更新监测 → 音频下载 → MLX Whisper 转文字 → AI 结构化笔记 → 飞书文档 + 机器人私信推送
+小宇宙 + YouTube 指定频道每日更新监测 → 音频下载 → MLX Whisper 转文字 → AI 结构化笔记 → 飞书云盘按频道归档
 
 功能：
   1. 读取 channels.txt（或 --channels 传入）的频道列表，同时支持：
@@ -11,8 +11,7 @@
   3. 自动跳过已处理过的内容（记录在 processed_episodes.json，可用 --force 强制重跑）
   4. 下载音频（YouTube 复用 youtube_to_latepost.py 的代理、3 次重试与多客户端容错）并用 mlx-whisper 转写
   5. 调用 AI 将逐字稿重构为重点突出、无大段文字墙的飞书结构化笔记（英文 YouTube 视频自动整理为中文笔记）
-  6. 在飞书云盘 `小宇宙播客笔记/<频道名>/` 下创建文档（优先 user 身份）
-  7. 通过飞书机器人私信发送核心要点预览、文档链接与频道文件夹链接
+  6. 直接在飞书云盘 `小宇宙播客笔记/<频道名>/` 下创建飞书云文档（默认不发私信，如需私信通知可加 --send-dm）
 """
 
 import argparse
@@ -1018,6 +1017,7 @@ def process_episode(
     language: str | None,
     keep_audio: bool,
     upload_feishu: bool,
+    send_dm: bool = False,
     proxy: str = "",
 ) -> dict:
     """处理单个更新单集，返回结果记录（本地与飞书均按频道独立文件夹归档）。"""
@@ -1075,7 +1075,8 @@ def process_episode(
                 log(f"  ⚠ 获取/创建频道飞书文件夹失败（{e}），将直接创建在根目录")
         doc_title = f"[{date_prefix}] {ep['title']}"
         doc_url, _ = create_feishu_doc(doc_title, article, folder_token=folder_token)
-        send_feishu_dm(ep, doc_url, article, folder_url=folder_url)
+        if send_dm:
+            send_feishu_dm(ep, doc_url, article, folder_url=folder_url)
     else:
         log("  已跳过飞书推送（--no-feishu）")
 
@@ -1144,6 +1145,11 @@ def main() -> int:
         "--no-feishu",
         action="store_true",
         help="仅本地转写与重构，不上传飞书",
+    )
+    parser.add_argument(
+        "--send-dm",
+        action="store_true",
+        help="创建飞书文档后额外发送一条飞书私信通知（默认关闭，仅创建飞书文档）",
     )
     parser.add_argument(
         "--force",
@@ -1246,6 +1252,7 @@ def main() -> int:
                 language=args.language,
                 keep_audio=args.keep_audio,
                 upload_feishu=not args.no_feishu,
+                send_dm=args.send_dm,
                 proxy=args.proxy,
             )
             processed_map[ep["eid"]] = record
