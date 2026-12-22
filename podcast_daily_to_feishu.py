@@ -11,7 +11,7 @@
   3. 自动跳过已处理过的内容（记录在 processed_episodes.json，可用 --force 强制重跑）
   4. 下载音频（YouTube 复用 youtube_to_latepost.py 的代理、3 次重试与多客户端容错）并用 mlx-whisper 转写
   5. 调用 AI 将逐字稿重构为重点突出、无大段文字墙的飞书结构化笔记（英文 YouTube 视频自动整理为中文笔记）
-  6. 由 AI 按内容主题自动归入 6 大固定话题文件夹，直接在飞书云盘 `小宇宙播客笔记/<话题名>/` 下创建云文档（默认不发私信，如需私信通知可加 --send-dm）
+  6. 由 AI 按内容主题自动归入 6 大固定话题文件夹，在飞书云盘 `小宇宙播客笔记/<话题名>/` 下创建云文档，并发送飞书私信推送摘要与文档链接（可用 --no-dm 关闭私信）
 """
 
 import argparse
@@ -1072,7 +1072,7 @@ def process_episode(
     language: str | None,
     keep_audio: bool,
     upload_feishu: bool,
-    send_dm: bool = False,
+    send_dm: bool = True,
     proxy: str = "",
 ) -> dict:
     """处理单个更新单集，返回结果记录（本地与飞书均按 AI 识别的话题文件夹归档）。"""
@@ -1201,9 +1201,9 @@ def main() -> int:
         help="仅本地转写与重构，不上传飞书",
     )
     parser.add_argument(
-        "--send-dm",
+        "--no-dm",
         action="store_true",
-        help="创建飞书文档后额外发送一条飞书私信通知（默认关闭，仅创建飞书文档）",
+        help="仅创建飞书文档，不发送飞书私信通知（默认开启私信推送）",
     )
     parser.add_argument(
         "--force",
@@ -1306,7 +1306,7 @@ def main() -> int:
                 language=args.language,
                 keep_audio=args.keep_audio,
                 upload_feishu=not args.no_feishu,
-                send_dm=args.send_dm,
+                send_dm=not args.no_dm,
                 proxy=args.proxy,
             )
             processed_map[ep["eid"]] = record
