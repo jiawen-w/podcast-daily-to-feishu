@@ -732,7 +732,7 @@ def classify_episode_topic(ep: dict, article: str) -> str:
         excerpt=article[:1500],
     )
     try:
-        raw = ai_chat(prompt, max_tokens=256).strip()
+        raw = ai_chat(prompt, max_tokens=1024).strip()
         for name in valid_names:
             if name in raw:
                 log(f"  ✓ AI 话题归类：{name}")
