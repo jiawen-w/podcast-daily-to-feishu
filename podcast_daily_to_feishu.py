@@ -11,7 +11,7 @@
   3. 自动跳过已处理过的内容（记录在 processed_episodes.json，可用 --force 强制重跑）
   4. 下载音频（YouTube 复用 youtube_to_latepost.py 的代理、3 次重试与多客户端容错）并用 mlx-whisper 转写
   5. 调用 AI 将逐字稿重构为重点突出、无大段文字墙的飞书结构化笔记（英文 YouTube 视频自动整理为中文笔记）
-  6. 直接在飞书云盘 `小宇宙播客笔记/<频道名>/` 下创建飞书云文档（默认不发私信，如需私信通知可加 --send-dm）
+  6. 由 AI 按内容主题自动归入 6 大固定话题文件夹，直接在飞书云盘 `小宇宙播客笔记/<话题名>/` 下创建云文档（默认不发私信，如需私信通知可加 --send-dm）
 """
 
 import argparse
@@ -696,6 +696,53 @@ def filter_youtube_episodes(episodes: list[dict]) -> list[dict]:
     return kept
 
 
+TOPIC_CATEGORIES: list[tuple[str, str]] = [
+    ("大模型与AI前沿", "基础大模型、Scaling、AI4S、安全对齐、论文突破与底层技术路线"),
+    ("AI应用与Agent", "AI 编程、Agent 工作流、AIGC 内容产品、企业或消费级 AI 应用落地"),
+    ("芯片算力与硬科技", "英伟达、半导体芯片、具身智能/机器人、自动驾驶、电动车、航天与能源"),
+    ("科技巨头与商业战略", "科技大厂竞争、出海、商业模式、组织与用人变革、财报与行业格局"),
+    ("创业投资与人物访谈", "创始人成长史、VC 投资视角、创业实战、非共识思考与深度人物对话"),
+    ("人文社科与跨界视野", "AI 监管诉讼、地缘科技博弈、教育、文化、书影音与非科技跨界内容"),
+]
+DEFAULT_TOPIC = "科技巨头与商业战略"
+
+TOPIC_CLASSIFY_PROMPT = """\
+请根据下面的播客/视频信息与笔记摘要，将其严格归类到以下 6 个固定话题之一（只能选最贴切的一个）：
+
+{categories}
+
+【节目信息】
+频道：{podcast}
+标题：{title}
+笔记摘要：
+{excerpt}
+
+只输出最终的话题名称（必须与上面 6 个名称一字不差），不要输出任何标点、序号或解释。
+"""
+
+
+def classify_episode_topic(ep: dict, article: str) -> str:
+    """调用 AI 将节目归类到 6 个固定话题之一。"""
+    valid_names = [name for name, _ in TOPIC_CATEGORIES]
+    cat_lines = "\n".join(f"- {name}：{desc}" for name, desc in TOPIC_CATEGORIES)
+    prompt = TOPIC_CLASSIFY_PROMPT.format(
+        categories=cat_lines,
+        podcast=ep["podcast"],
+        title=ep["title"],
+        excerpt=article[:1500],
+    )
+    try:
+        raw = ai_chat(prompt, max_tokens=256).strip()
+        for name in valid_names:
+            if name in raw:
+                log(f"  ✓ AI 话题归类：{name}")
+                return name
+        log(f"  ⚠ AI 话题返回未命中固定列表（{raw[:40]}），使用默认话题：{DEFAULT_TOPIC}")
+    except Exception as e:
+        log(f"  ⚠ AI 话题归类失败（{e}），使用默认话题：{DEFAULT_TOPIC}")
+    return DEFAULT_TOPIC
+
+
 def ai_restructure(ep: dict, transcript: str) -> str:
     log(f"  AI 重构结构化知识库笔记中（模型：{AI_MODEL}）…")
     prompt = PROMPT_TEMPLATE.format(
@@ -891,28 +938,30 @@ def ensure_feishu_folder(folder_name: str, parent_token: str) -> tuple[str, str]
     return tok, url
 
 
-def get_or_create_channel_folder(podcast_name: str, state: dict) -> tuple[str, str]:
+def get_or_create_topic_folder(topic_name: str, state: dict) -> tuple[str, str]:
     """
-    获取或创建 `小宇宙播客笔记/<频道名>` 飞书文件夹，返回 (folder_token, folder_url)。
+    获取或创建 `小宇宙播客笔记/<话题名>` 飞书文件夹，返回 (folder_token, folder_url)。
     """
-    folders_cache: dict = state.setdefault("feishu_folders", {})
-    cached = folders_cache.get(podcast_name)
+    folders_cache: dict = state.setdefault("feishu_topic_folders", {})
+    cached = folders_cache.get(topic_name)
     if isinstance(cached, dict) and cached.get("token"):
         return cached["token"], cached.get("url", "")
 
-    root_info = folders_cache.get("__root__")
+    # 兼容复用已缓存的根文件夹 token
+    root_info = folders_cache.get("__root__") or state.get("feishu_folders", {}).get("__root__")
     if isinstance(root_info, dict) and root_info.get("token"):
         root_folder_token = root_info["token"]
+        folders_cache["__root__"] = root_info
     else:
         drive_root = _get_drive_root_token()
         root_folder_token, root_folder_url = ensure_feishu_folder(FEISHU_ROOT_FOLDER_NAME, drive_root)
         folders_cache["__root__"] = {"token": root_folder_token, "url": root_folder_url}
         save_state(state)
 
-    ch_token, ch_url = ensure_feishu_folder(podcast_name, root_folder_token)
-    folders_cache[podcast_name] = {"token": ch_token, "url": ch_url}
+    tp_token, tp_url = ensure_feishu_folder(topic_name, root_folder_token)
+    folders_cache[topic_name] = {"token": tp_token, "url": tp_url}
     save_state(state)
-    return ch_token, ch_url
+    return tp_token, tp_url
 
 
 def create_feishu_doc(title: str, markdown_content: str, folder_token: str = "") -> tuple[str, str]:
@@ -961,7 +1010,13 @@ def create_feishu_doc(title: str, markdown_content: str, folder_token: str = "")
     return doc_url, "bot"
 
 
-def send_feishu_dm(ep: dict, doc_url: str, article: str, folder_url: str = "") -> None:
+def send_feishu_dm(
+    ep: dict,
+    doc_url: str,
+    article: str,
+    folder_url: str = "",
+    topic_name: str = "",
+) -> None:
     """发送飞书私信（优先使用 bot 身份，失败时自动降级 user 身份）。"""
     user_open_id = get_feishu_user_open_id()
     if not user_open_id:
@@ -974,7 +1029,7 @@ def send_feishu_dm(ep: dict, doc_url: str, article: str, folder_url: str = "") -
     lines = [
         f"**【{source_tag}今日更新】{ep['podcast']}**",
         f"**节目**：{ep['title']}",
-        f"**日期**：{ep['pub_date_str']}  |  **时长**：{format_duration(ep.get('duration', 0))}",
+        f"**话题**：{topic_name or DEFAULT_TOPIC}  |  **日期**：{ep['pub_date_str']}  |  **时长**：{format_duration(ep.get('duration', 0))}",
         "",
         "**核心要点预览**：",
         highlights,
@@ -983,7 +1038,7 @@ def send_feishu_dm(ep: dict, doc_url: str, article: str, folder_url: str = "") -
     if doc_url:
         lines.append(f"📄 [打开完整知识库文档]({doc_url})")
     if folder_url:
-        lines.append(f"📁 [打开《{ep['podcast']}》频道文件夹]({folder_url})")
+        lines.append(f"📁 [打开「{topic_name or ep['podcast']}」话题文件夹]({folder_url})")
     lines.append(f"{source_icon} [打开原节目链接]({ep['url']})")
 
     md_msg = "\n".join(lines)
@@ -1020,49 +1075,45 @@ def process_episode(
     send_dm: bool = False,
     proxy: str = "",
 ) -> dict:
-    """处理单个更新单集，返回结果记录（本地与飞书均按频道独立文件夹归档）。"""
-    channel_dir = WORK_DIR_ROOT / sanitize_filename(ep["podcast"])
-    channel_dir.mkdir(parents=True, exist_ok=True)
+    """处理单个更新单集，返回结果记录（本地与飞书均按 AI 识别的话题文件夹归档）。"""
+    tmp_dir = WORK_DIR_ROOT / "_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
     date_prefix = ep["pub_date_str"] or datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d")
-    safe_base = sanitize_filename(f"{date_prefix}_{ep['title']}")
-    base_path = channel_dir / safe_base
+    safe_base = sanitize_filename(f"{date_prefix}_{ep['podcast']}_{ep['title']}")
 
     log(f"▶ 开始处理：《{ep['podcast']}》- {ep['title']} ({ep['pub_date_str']})")
-    audio_path = download_audio(ep, channel_dir, proxy=proxy)
+    audio_path = download_audio(ep, tmp_dir, proxy=proxy)
+
+    full_text, segments = transcribe(
+        audio_path,
+        model_size=model_size,
+        language=language,
+        source=ep.get("source", "xiaoyuzhou"),
+    )
+
+    try:
+        article = ai_restructure(ep, full_text)
+    except Exception as e:
+        log(f"  ⚠ AI 重构失败（{e}），降级使用原始逐字稿推送")
+        article = (
+            f"# {ep['podcast']} · {ep['title']}\n\n"
+            f"- 发布日期：{ep['pub_date_str']}\n"
+            f"- 节目链接：{ep['url']}\n\n"
+            f"## 原始逐字稿\n\n{full_text}"
+        )
+
+    topic_name = classify_episode_topic(ep, article)
+    topic_dir = WORK_DIR_ROOT / sanitize_filename(topic_name)
+    topic_dir.mkdir(parents=True, exist_ok=True)
+    base_path = topic_dir / safe_base
 
     txt_path = Path(str(base_path) + ".txt")
     srt_path = Path(str(base_path) + ".srt")
-    if txt_path.exists() and txt_path.stat().st_size > 0:
-        log(f"  复用已有转写稿：{txt_path.name}")
-        full_text = txt_path.read_text(encoding="utf-8")
-    else:
-        full_text, segments = transcribe(
-            audio_path,
-            model_size=model_size,
-            language=language,
-            source=ep.get("source", "xiaoyuzhou"),
-        )
-        txt_path.write_text(full_text, encoding="utf-8")
-        save_srt(segments, srt_path)
-        log(f"  ✓ 逐字稿与字幕已保存：{txt_path.name}")
-
     md_path = Path(str(base_path) + "_知识库.md")
-    if md_path.exists() and md_path.stat().st_size > 0:
-        log(f"  复用已有知识库笔记：{md_path.name}")
-        article = md_path.read_text(encoding="utf-8")
-    else:
-        try:
-            article = ai_restructure(ep, full_text)
-        except Exception as e:
-            log(f"  ⚠ AI 重构失败（{e}），降级使用原始逐字稿推送")
-            article = (
-                f"# {ep['podcast']} · {ep['title']}\n\n"
-                f"- 发布日期：{ep['pub_date_str']}\n"
-                f"- 节目链接：{ep['url']}\n\n"
-                f"## 原始逐字稿\n\n{full_text}"
-            )
-        md_path.write_text(article, encoding="utf-8")
-        log(f"  ✓ 知识库笔记已保存：{md_path.name}")
+    txt_path.write_text(full_text, encoding="utf-8")
+    save_srt(segments, srt_path)
+    md_path.write_text(article, encoding="utf-8")
+    log(f"  ✓ 逐字稿、字幕与笔记已归档至本地话题目录：{topic_name}/{md_path.name}")
 
     doc_url = ""
     folder_url = ""
@@ -1070,17 +1121,19 @@ def process_episode(
         folder_token = ""
         if not FEISHU_WIKI_NODE:
             try:
-                folder_token, folder_url = get_or_create_channel_folder(ep["podcast"], state)
+                folder_token, folder_url = get_or_create_topic_folder(topic_name, state)
             except Exception as e:
-                log(f"  ⚠ 获取/创建频道飞书文件夹失败（{e}），将直接创建在根目录")
-        doc_title = f"[{date_prefix}] {ep['title']}"
+                log(f"  ⚠ 获取/创建话题飞书文件夹失败（{e}），将直接创建在根目录")
+        doc_title = f"[{date_prefix}] 【{ep['podcast']}】{ep['title']}"
         doc_url, _ = create_feishu_doc(doc_title, article, folder_token=folder_token)
         if send_dm:
-            send_feishu_dm(ep, doc_url, article, folder_url=folder_url)
+            send_feishu_dm(ep, doc_url, article, folder_url=folder_url, topic_name=topic_name)
     else:
         log("  已跳过飞书推送（--no-feishu）")
 
-    if not keep_audio and audio_path.exists():
+    if keep_audio and audio_path.exists():
+        audio_path.rename(topic_dir / audio_path.name)
+    elif audio_path.exists():
         audio_path.unlink(missing_ok=True)
         log(f"  已清理临时音频：{audio_path.name}")
 
@@ -1088,6 +1141,7 @@ def process_episode(
         "eid": ep["eid"],
         "podcast": ep["podcast"],
         "title": ep["title"],
+        "topic": topic_name,
         "pub_date": ep["pub_date_str"],
         "url": ep["url"],
         "doc_url": doc_url,
